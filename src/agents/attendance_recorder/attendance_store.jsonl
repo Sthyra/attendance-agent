@@ -1,0 +1,4 @@
+{"employee_id": "E001", "date": "2026-05-12", "status": "UNKNOWN", "latitude": 40.7128, "longitude": -74.006, "recorded_at": "2026-05-13T02:35:57.892819+00:00", "source": "email_click", "validator_verdict": null}
+{"employee_id": "E002", "date": "2026-05-12", "status": "UNKNOWN", "latitude": 40.7128, "longitude": -74.006, "recorded_at": "2026-05-13T02:35:57.898115+00:00", "source": "email_click", "validator_verdict": null}
+{"employee_id": "E001", "date": "2026-05-13", "status": "UNKNOWN", "latitude": 40.7, "longitude": -74.0, "recorded_at": "2026-05-13T02:35:57.900688+00:00", "source": "email_click", "validator_verdict": null}
+{"employee_id": "E001", "date": "2026-05-11", "status": "UNKNOWN", "latitude": 40.7, "longitude": -74.0, "recorded_at": "2026-05-13T09:47:41.676156+00:00", "source": "email_click", "validator_verdict": null}

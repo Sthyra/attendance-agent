@@ -1,0 +1,1 @@
+"""AttendanceScheduler — orchestrates the daily attendance email cycle."""

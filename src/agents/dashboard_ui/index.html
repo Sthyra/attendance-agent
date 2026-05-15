@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Attendance Dashboard</title>
+  <link rel="stylesheet" href="/static/dashboard.css">
+</head>
+<body>
+<div class="app-shell">
+
+  <!-- Header -->
+  <header class="app-header" role="banner">
+    <div class="app-header-inner">
+      <span class="app-title">Attendance Dashboard</span>
+      <span id="header-date" style="font-size:.875rem;color:var(--color-muted)"></span>
+    </div>
+  </header>
+
+  <main class="app-main" role="main">
+
+    <!-- Stat strip -->
+    <section class="stat-strip" id="stat-strip" aria-label="Attendance summary">
+      <div class="stat-chip stat-chip--present" aria-label="Present count">
+        <span class="stat-chip-dot" aria-hidden="true"></span>
+        <span class="stat-chip-count" id="stat-present">–</span>
+        <span>Present</span>
+      </div>
+      <div class="stat-chip stat-chip--absent" aria-label="Absent count">
+        <span class="stat-chip-dot" aria-hidden="true"></span>
+        <span class="stat-chip-count" id="stat-absent">–</span>
+        <span>Absent</span>
+      </div>
+      <div class="stat-chip stat-chip--late" aria-label="Late count">
+        <span class="stat-chip-dot" aria-hidden="true"></span>
+        <span class="stat-chip-count" id="stat-late">–</span>
+        <span>Late</span>
+      </div>
+      <div class="stat-chip stat-chip--none" aria-label="No record count">
+        <span class="stat-chip-dot" aria-hidden="true"></span>
+        <span class="stat-chip-count" id="stat-no-record">–</span>
+        <span>No Record</span>
+      </div>
+    </section>
+
+    <!-- Filter bar -->
+    <div class="filter-bar" role="search" aria-label="Filter employees">
+      <div class="filter-group">
+        <label class="filter-label" for="filter-status">Status</label>
+        <select id="filter-status" class="filter-select" multiple aria-label="Filter by status" size="1">
+          <option value="">All statuses</option>
+          <option value="present">Present</option>
+          <option value="absent">Absent</option>
+          <option value="late">Late</option>
+          <option value="no-record">No Record</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label class="filter-label" for="filter-dept">Department</label>
+        <select id="filter-dept" class="filter-select">
+          <option value="">All departments</option>
+        </select>
+      </div>
+      <div class="filter-group filter-search">
+        <label class="filter-label" for="filter-search">Search</label>
+        <input id="filter-search" class="filter-input" type="search" placeholder="Name or ID…" autocomplete="off" aria-label="Search by name">
+      </div>
+      <!-- Active filter chips (populated by JS) -->
+      <div class="filter-chips" id="filter-chips" aria-live="polite"></div>
+    </div>
+
+    <!-- Desktop: Employee table -->
+    <div class="employee-table-wrap" role="region" aria-label="Employee attendance">
+      <table class="employee-table" aria-describedby="table-caption">
+        <caption id="table-caption" class="sr-only">Employee attendance records for today</caption>
+        <thead>
+          <tr>
+            <th scope="col">Employee</th>
+            <th scope="col">Status</th>
+            <th scope="col">Check-in</th>
+            <th scope="col">Note</th>
+            <th scope="col"><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody id="employee-table-body">
+          <!-- Populated by JS -->
+        </tbody>
+      </table>
+      <!-- Empty state -->
+      <div id="table-empty" class="empty-state" style="display:none" aria-live="polite">
+        <div class="empty-state-icon" aria-hidden="true">📋</div>
+        <p class="empty-state-title">No employees found</p>
+        <p class="empty-state-body">Try adjusting the filters above.</p>
+      </div>
+      <!-- Loading skeletons -->
+      <div id="table-loading" style="padding:16px" aria-label="Loading" aria-busy="true">
+        <div class="skeleton skeleton-row" style="width:100%"></div>
+        <div class="skeleton skeleton-row" style="width:80%"></div>
+        <div class="skeleton skeleton-row" style="width:90%"></div>
+      </div>
+    </div>
+
+    <!-- Mobile: Employee cards -->
+    <div class="employee-cards" id="employee-cards" aria-label="Employee attendance (mobile)">
+      <!-- Populated by JS -->
+    </div>
+
+    <!-- Report panel -->
+    <section class="report-panel" id="report-panel" aria-label="Attendance report">
+      <div class="report-panel-header" id="report-panel-header" role="button" tabindex="0" aria-expanded="false" aria-controls="report-panel-body">
+        <div class="report-panel-title">
+          <span aria-hidden="true">📊</span>
+          <span id="report-title">Attendance Report</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px">
+          <span class="report-panel-meta" id="report-meta"></span>
+          <span class="report-panel-toggle" aria-hidden="true">▼</span>
+        </div>
+      </div>
+      <div class="report-panel-strip" id="report-strip" aria-hidden="true"></div>
+      <div class="report-panel-body" id="report-panel-body" role="region">
+        <div id="report-content">
+          <div class="report-placeholder">Loading report…</div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- Toast container -->
+<div id="toast-container" aria-live="assertive" aria-atomic="true"></div>
+
+<style>
+  .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+</style>
+
+<script>
+(function() {
+  'use strict';
+
+  // ─── API helpers ────────────────────────────────────────────────────────────
+  const API_BASE = '/api';
+
+  async function apiFetch(path, opts) {
+    const res = await fetch(API_BASE + path, opts);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.detail || `HTTP ${res.status}`);
+    }
+    return res.json();
+  }
+
+  // ─── State ──────────────────────────────────────────────────────────────────
+  let records = [];
+  let employees = [];
+
+  // ─── Date helpers ───────────────────────────────────────────────────────────
+  const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+  const displayDate = new Date().toLocaleDateString('en-US', {
+    weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
+  });
+  document.getElementById('header-date').textContent = displayDate;
+
+  // ─── Status label map ───────────────────────────────────────────────────────
+  const STATUS_LABELS = {
+    'present':   'Present',
+    'absent':    'Absent',
+    'late':      'Late',
+    'no-record': 'No Record',
+  };
+
+  // ─── Render helpers ─────────────────────────────────────────────────────────
+  function makeStatusBadge(status) {
+    return `<span class="status-badge status-badge--${status}" aria-label="Status: ${STATUS_LABELS[status] || status}">
+      <span class="status-dot" aria-hidden="true"></span>
+      ${STATUS_LABELS[status] || status}
+    </span>`;
+  }
+
+  function formatCheckIn(isoStr) {
+    if (!isoStr) return '<span style="color:var(--color-muted)">—</span>';
+    try {
+      return new Date(isoStr).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    } catch { return isoStr; }
+  }
+
+  function noteCell(note) {
+    if (!note) return `<button class="btn-icon" data-action="add-note" aria-label="Add note">📝</button>`;
+    return `<button class="note-badge" data-action="view-note" aria-label="View note">📝 Note added</button>`;
+  }
+
+  // ─── Table row ──────────────────────────────────────────────────────────────
+  function makeTableRow(rec) {
+    const absentClass = rec.status === 'absent' ? ' employee-row--absent' : '';
+    return `<tr class="employee-row${absentClass}" data-record-id="${esc(rec.record_id || rec.employee_id + ':' + today)}">
+      <td>
+        <div class="employee-cell">
+          <div class="employee-avatar" aria-hidden="true">${esc(rec.avatar_initial || (rec.name||'?')[0])}</div>
+          <div>
+            <div class="employee-name">${esc(rec.name || rec.employee_id)}</div>
+            ${rec.department ? `<div class="employee-dept">${esc(rec.department)}</div>` : ''}
+          </div>
+        </div>
+      </td>
+      <td>${makeStatusBadge(rec.status)}</td>
+      <td><span class="check-in-time">${formatCheckIn(rec.check_in_time)}</span></td>
+      <td>${noteCell(rec.note)}</td>
+      <td><div class="row-actions">
+        <button class="btn-icon" data-action="edit-note" aria-label="Edit note" title="Edit note">✏️</button>
+        ${rec.note ? `<button class="btn-icon" data-action="delete-note" aria-label="Delete note" title="Delete note">🗑️</button>` : ''}
+      </div></td>
+    </tr>`;
+  }
+
+  // ─── Mobile card ────────────────────────────────────────────────────────────
+  function makeCard(rec) {
+    const absentClass = rec.status === 'absent' ? ' employee-card is-absent' : '';
+    return `<div class="employee-card${absentClass}" data-record-id="${esc(rec.record_id || rec.employee_id + ':' + today)}">
+      <div class="employee-card-header" data-action="toggle-card">
+        <div class="employee-avatar" aria-hidden="true">${esc(rec.avatar_initial || (rec.name||'?')[0])}</div>
+        <div style="flex:1">
+          <div class="employee-name">${esc(rec.name || rec.employee_id)}</div>
+          ${rec.department ? `<div class="employee-dept">${esc(rec.department)}</div>` : ''}
+        </div>
+        ${makeStatusBadge(rec.status)}
+      </div>
+      <div class="employee-card-body">
+        <div class="employee-card-field">
+          <span class="employee-card-field-label">Check-in</span>
+          <span>${formatCheckIn(rec.check_in_time)}</span>
+        </div>
+        <div class="employee-card-actions">
+          <button class="btn btn-secondary" data-action="edit-note">${rec.note ? 'Edit note' : 'Add note'}</button>
+          ${rec.note ? `<button class="btn btn-danger" data-action="delete-note">Delete note</button>` : ''}
+        </div>
+      </div>
+    </div>`;
+  }
+
+  // Escape helper
+  function esc(str) {
+    if (str == null) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  // ─── Filter logic ────────────────────────────────────────────────────────────
+  function getFilteredRecords() {
+    const statusVal = document.getElementById('filter-status').value;
+    const deptVal   = document.getElementById('filter-dept').value;
+    const searchVal  = document.getElementById('filter-search').value.toLowerCase().trim();
+
+    return records.filter(rec => {
+      if (statusVal && rec.status !== statusVal) return false;
+      if (deptVal && rec.department !== deptVal) return false;
+      if (searchVal) {
+        const name = (rec.name || '').toLowerCase();
+        const id   = (rec.employee_id || '').toLowerCase();
+        if (!name.includes(searchVal) && !id.includes(searchVal)) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderTable() {
+    const filtered = getFilteredRecords();
+    const tbody = document.getElementById('employee-table-body');
+    const emptyState = document.getElementById('table-empty');
+    const loading = document.getElementById('table-loading');
+
+    loading.style.display = 'none';
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '';
+      emptyState.style.display = 'block';
+      return;
+    }
+
+    emptyState.style.display = 'none';
+    tbody.innerHTML = filtered.map(makeTableRow).join('');
+
+    // Card version
+    document.getElementById('employee-cards').innerHTML = filtered.map(makeCard).join('');
+  }
+
+  // ─── Stat strip ─────────────────────────────────────────────────────────────
+  function renderStats() {
+    const counts = { present: 0, absent: 0, late: 0, 'no-record': 0 };
+    records.forEach(r => { if (counts[r.status] !== undefined) counts[r.status]++; });
+    document.getElementById('stat-present').textContent  = counts.present;
+    document.getElementById('stat-absent').textContent    = counts.absent;
+    document.getElementById('stat-late').textContent      = counts.late;
+    document.getElementById('stat-no-record').textContent = counts['no-record'];
+  }
+
+  // ─── Department filter options ──────────────────────────────────────────────
+  function populateDeptFilter() {
+    const depts = [...new Set(records.map(r => r.department).filter(Boolean))].sort();
+    const sel = document.getElementById('filter-dept');
+    sel.innerHTML = '<option value="">All departments</option>' +
+      depts.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+  }
+
+  // ─── Filter chips ───────────────────────────────────────────────────────────
+  function renderFilterChips() {
+    const chips = document.getElementById('filter-chips');
+    const parts = [];
+    const statusVal = document.getElementById('filter-status').value;
+    const deptVal   = document.getElementById('filter-dept').value;
+    const searchVal = document.getElementById('filter-search').value.trim();
+    if (statusVal) parts.push(`<span class="filter-chip"><span>${STATUS_LABELS[statusVal] || statusVal}</span><button class="filter-chip-remove" data-clear="status" aria-label="Remove status filter">×</button></span>`);
+    if (deptVal)   parts.push(`<span class="filter-chip"><span>${esc(deptVal)}</span><button class="filter-chip-remove" data-clear="dept" aria-label="Remove department filter">×</button></span>`);
+    if (searchVal) parts.push(`<span class="filter-chip"><span>"${esc(searchVal)}"</span><button class="filter-chip-remove" data-clear="search" aria-label="Remove search filter">×</button></span>`);
+    if (parts.length > 0) parts.push(`<button class="filter-clear" data-clear="all">Clear all</button>`);
+    chips.innerHTML = parts.join('');
+  }
+
+  // ─── Note editor ─────────────────────────────────────────────────────────────
+  function closeNoteEditor() {
+    const editor = document.querySelector('.note-editor');
+    if (editor) editor.remove();
+    document.querySelectorAll('.employee-row--editing, .employee-card--editing').forEach(el => {
+      el.classList.remove('employee-row--editing', 'employee-card--editing');
+    });
+  }
+
+  function openNoteEditor(recordId, currentNote) {
+    closeNoteEditor();
+
+    // Check if the record row exists in the table
+    const row = document.querySelector(`[data-record-id="${CSS.escape(recordId)}"]`);
+    if (!row) return;
+
+    row.classList.add('employee-row--editing');
+
+    const editor = document.createElement('div');
+    editor.className = 'note-editor is-open';
+    editor.setAttribute('role', 'region');
+    editor.setAttribute('aria-label', 'Note editor');
+
+    editor.innerHTML = `
+      ${currentNote ? `<div class="note-delete-confirm">
+        <span>A note exists. Replace it?</span>
+        <div class="note-delete-confirm-btns">
+          <button class="btn btn-danger btn-sm" data-action="confirm-overwrite">Replace</button>
+          <button class="btn btn-secondary btn-sm" data-action="cancel-overwrite">Cancel</button>
+        </div>
+      </div>` : ''}
+      <label class="note-editor-label" for="note-textarea">Reason note</label>
+      <textarea id="note-textarea" class="note-textarea" maxlength="500" placeholder="Enter reason (e.g. Sick leave, WFH)">${esc(currentNote || '')}</textarea>
+      <div class="note-editor-actions">
+        <button class="btn btn-secondary" data-action="cancel-note">Cancel</button>
+        <button class="btn btn-primary" data-action="save-note" ${currentNote ? '' : ''}>Save note</button>
+      </div>
+    `;
+
+    row.parentElement.insertBefore(editor, row.nextSibling);
+
+    // Focus textarea
+    setTimeout(() => document.getElementById('note-textarea')?.focus(), 50);
+
+    // Wire events via delegation on document
+    editor._recordId = recordId;
+  }
+
+  async function saveNote(recordId, reason) {
+    try {
+      await apiFetch(`/attendance/${encodeURIComponent(recordId)}/note`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason }),
+      });
+      showToast('Note saved', 'success');
+      closeNoteEditor();
+      await loadData();
+    } catch (err) {
+      showToast('Failed to save note: ' + err.message, 'error');
+    }
+  }
+
+  async function deleteNote(recordId) {
+    if (!confirm('Remove this note?')) return;
+    try {
+      await apiFetch(`/attendance/${encodeURIComponent(recordId)}/note`, { method: 'DELETE' });
+      showToast('Note removed', 'success');
+      closeNoteEditor();
+      await loadData();
+    } catch (err) {
+      showToast('Failed to delete note: ' + err.message, 'error');
+    }
+  }
+
+  // ─── Toast ──────────────────────────────────────────────────────────────────
+  function showToast(message, type) {
+    const container = document.getElementById('toast-container');
+    const toast = document.createElement('div');
+    toast.className = 'toast-error';
+    toast.textContent = message;
+    container.appendChild(toast);
+    setTimeout(() => toast.remove(), 4000);
+  }
+
+  // ─── Report panel ────────────────────────────────────────────────────────────
+  async function loadReport() {
+    const panel = document.getElementById('report-panel');
+    const title = document.getElementById('report-title');
+    const meta  = document.getElementById('report-meta');
+    const strip = document.getElementById('report-strip');
+    const content = document.getElementById('report-content');
+
+    try {
+      const data = await apiFetch('/reports/latest');
+      if (!data.available || !data.report) {
+        title.textContent = 'Attendance Report';
+        meta.textContent  = 'No report generated yet';
+        strip.textContent = 'No report generated yet';
+        content.innerHTML = '<div class="report-placeholder">No reports have been generated yet. Check back later.</div>';
+        return;
+      }
+      const r = data.report;
+      title.textContent = r.title || 'Attendance Report';
+      meta.textContent  = `${r.rowCount} rows · ${r.generatedAt ? new Date(r.generatedAt).toLocaleString() : 'just now'}`;
+      strip.textContent = `${r.title || 'Attendance Report'} — ${r.rowCount} rows`;
+      content.innerHTML = `
+        <div style="font-size:.875rem;color:var(--color-muted);margin-bottom:16px">
+          Generated ${r.generatedAt ? new Date(r.generatedAt).toLocaleString() : 'recently'}
+        </div>
+        <div style="font-size:.875rem">This panel embeds the full ReportGenerator output.
+          Connect <code>GET /api/reports/latest</code> to the ReportGenerator's actual file output
+          or HTML email template to render the full report here.</div>
+        ${r.downloadUrl ? `<p style="margin-top:16px"><a href="${esc(r.downloadUrl)}" target="_blank" rel="noopener" class="btn btn-secondary">Download report</a></p>` : ''}
+      `;
+    } catch (err) {
+      content.innerHTML = `<div class="report-placeholder">Failed to load report: ${esc(err.message)}</div>`;
+    }
+  }
+
+  function toggleReportPanel() {
+    const panel = document.getElementById('report-panel');
+    const header = document.getElementById('report-panel-header');
+    const isExpanded = panel.classList.toggle('is-expanded');
+    header.setAttribute('aria-expanded', String(isExpanded));
+  }
+
+  // ─── Load data ───────────────────────────────────────────────────────────────
+  async function loadData() {
+    document.getElementById('table-loading').style.display = 'block';
+    document.getElementById('table-empty').style.display = 'none';
+    document.getElementById('employee-table-body').innerHTML = '';
+    document.getElementById('employee-cards').innerHTML = '';
+
+    try {
+      records = await apiFetch('/attendance/records?date=' + today);
+      employees = await apiFetch('/attendance/employees');
+
+      renderStats();
+      populateDeptFilter();
+      renderTable();
+      renderFilterChips();
+    } catch (err) {
+      document.getElementById('table-loading').style.display = 'none';
+      showToast('Failed to load data: ' + err.message, 'error');
+    }
+  }
+
+  // ─── Event handlers ─────────────────────────────────────────────────────────
+  function setupEvents() {
+    // Filter inputs
+    ['filter-status', 'filter-dept', 'filter-search'].forEach(id => {
+      document.getElementById(id).addEventListener('change', () => {
+        renderTable();
+        renderFilterChips();
+      });
+    });
+
+    // Search on input (debounced)
+    let debounceTimer;
+    document.getElementById('filter-search').addEventListener('input', () => {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        renderTable();
+        renderFilterChips();
+      }, 200);
+    });
+
+    // Filter chip clear buttons (delegated)
+    document.getElementById('filter-chips').addEventListener('click', e => {
+      const btn = e.target.closest('[data-clear]');
+      if (!btn) return;
+      const action = btn.dataset.clear;
+      if (action === 'all') {
+        document.getElementById('filter-status').value = '';
+        document.getElementById('filter-dept').value = '';
+        document.getElementById('filter-search').value = '';
+      } else if (action === 'status') {
+        document.getElementById('filter-status').value = '';
+      } else if (action === 'dept') {
+        document.getElementById('filter-dept').value = '';
+      } else if (action === 'search') {
+        document.getElementById('filter-search').value = '';
+      }
+      renderTable();
+      renderFilterChips();
+    });
+
+    // Table/card action delegation
+    document.addEventListener('click', e => {
+      const action = e.target.closest('[data-action]')?.dataset.action;
+      if (!action) return;
+
+      const row = e.target.closest('[data-record-id]');
+      const recordId = row?.dataset.recordId;
+      const record = records.find(r => (r.record_id || r.employee_id + ':' + today) === recordId);
+
+      if (action === 'add-note' || action === 'edit-note') {
+        if (record) openNoteEditor(recordId, record.note);
+        return;
+      }
+
+      if (action === 'delete-note') {
+        if (record) deleteNote(recordId);
+        return;
+      }
+
+      if (action === 'save-note') {
+        const editor = document.querySelector('.note-editor');
+        if (!editor) return;
+        const reason = document.getElementById('note-textarea')?.value.trim();
+        if (reason) saveNote(editor._recordId, reason);
+        return;
+      }
+
+      if (action === 'cancel-note') {
+        closeNoteEditor();
+        return;
+      }
+
+      if (action === 'confirm-overwrite') {
+        // Just let them edit — the textarea still has the existing note
+        const confirmEl = e.target.closest('.note-delete-confirm');
+        if (confirmEl) confirmEl.remove();
+        return;
+      }
+
+      if (action === 'cancel-overwrite') {
+        closeNoteEditor();
+        return;
+      }
+
+      if (action === 'toggle-card') {
+        const card = e.target.closest('.employee-card');
+        const body = card?.querySelector('.employee-card-body');
+        if (body) body.style.display = body.style.display === 'none' ? '' : 'none';
+        return;
+      }
+    });
+
+    // Report panel toggle
+    document.getElementById('report-panel-header').addEventListener('click', toggleReportPanel);
+    document.getElementById('report-panel-header').addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleReportPanel(); }
+    });
+
+    // Close note editor on Escape
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') closeNoteEditor();
+    });
+
+    // Clicking outside note editor closes it
+    document.addEventListener('click', e => {
+      const editor = document.querySelector('.note-editor');
+      if (!editor) return;
+      if (!editor.contains(e.target) && !e.target.closest('[data-action="edit-note"]') && !e.target.closest('[data-action="add-note"]')) {
+        closeNoteEditor();
+      }
+    });
+  }
+
+  // ─── Init ───────────────────────────────────────────────────────────────────
+  setupEvents();
+  loadData();
+  loadReport();
+
+})();
+</script>
+</body>
+</html>
